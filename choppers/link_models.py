@@ -9,6 +9,13 @@ into that place. The list of files is read from the studio's own code (app/disco
 and the Library workflows' models), so it follows upstream when we sync. Only exact file names are linked (and only
 model weights, not small config files), nothing is copied or moved, and removing a link never touches the original.
 
+Sharing back: a model the studio downloaded itself into a ComfyUI-style folder (diffusion_models, text_encoders,
+vae, loras, ...) is moved into the shared folder, /workspace/models/<that folder>/<file> (the Choppers models folder,
+which FreeField also links from), and a link is left where the studio looks for it. Same volume, so the move is an
+instant rename. So Choppers' ComfyUI and FreeField use it too, and nothing is downloaded twice. Never overwrites: a
+file already there with that name stays, and the studio's copy is listed as a duplicate below. Only at start, before
+the studio runs (and right after its installer). IMAGINATION_SHARE_MODELS=0 turns it off.
+
 Duplicates: a file the studio downloaded itself that is also in a shared folder (same name and size, like the
 Choppers image's dedupe_models.sh) wastes space. Each start lists them in /workspace/imagination/duplicates.txt and
 deletes nothing. To free the space, replace each with a link to the shared copy: run
@@ -19,7 +26,9 @@ deletes nothing. To free the space, replace each with a link to the shared copy:
 
   IMAGINATION_SHARED_MODELS  folders to look in, separated by ":"
                              (default /workspace/models:/workspace/ComfyUI/models:/workspace/freefield/models)
-  IMAGINATION_LINK_MODELS=0  turns this off
+  IMAGINATION_SHARE_TO       where the studio's own downloads are moved to be shared (default /workspace/models)
+  IMAGINATION_SHARE_MODELS=0 don't move the studio's downloads into the shared folder
+  IMAGINATION_LINK_MODELS=0  turns all of this off
 """
 from __future__ import annotations
 
@@ -32,6 +41,10 @@ DATA = Path(os.environ.get("IMAGINATION_DATA", "/workspace/imagination"))
 MODELS = Path(os.environ.get("SPARK_MODELS", str(DATA / "models")))
 SHARED = os.environ.get("IMAGINATION_SHARED_MODELS",
                         "/workspace/models:/workspace/ComfyUI/models:/workspace/freefield/models")
+SHARE_TO = Path(os.environ.get("IMAGINATION_SHARE_TO", "/workspace/models"))
+# ComfyUI's model folder names: a file in one of these is one Choppers' ComfyUI and FreeField can load from SHARE_TO
+COMFY_DIRS = {"diffusion_models", "text_encoders", "vae", "loras", "checkpoints", "clip", "clip_vision", "unet",
+              "latent_upscale_models", "upscale_models", "audio_encoders", "model_patches", "controlnet", "sam3"}
 WEIGHTS = (".safetensors", ".gguf", ".pt", ".pth", ".bin", ".ckpt", ".onnx")
 
 
@@ -96,6 +109,35 @@ def duplicates(found: dict[str, list[Path]]) -> list[tuple[Path, Path]]:
     return out
 
 
+def share(found: dict[str, list[Path]]) -> None:
+    """Move the studio's own downloads in ComfyUI folders into SHARE_TO and leave links (see the top of this file)."""
+    if os.environ.get("IMAGINATION_SHARE_MODELS", "1") == "0" or not MODELS.is_dir():
+        return
+    moved = gb = 0
+    for f in sorted(MODELS.rglob("*")):
+        try:
+            if f.is_symlink() or not f.is_file() or not f.name.endswith(WEIGHTS) or f.parent.name not in COMFY_DIRS:
+                continue
+            dst = SHARE_TO / f.parent.name / f.name
+            if dst.exists() or dst.is_symlink():
+                continue                          # already shared (or a different file of that name): not ours to touch
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if f.stat().st_dev != dst.parent.stat().st_dev:
+                continue                          # another disk: a move would be a slow copy
+            size = f.stat().st_size
+            os.rename(f, dst)                     # never replaces: dst was checked just above
+            f.symlink_to(dst)
+            found.setdefault(f.name, []).append(dst)
+            moved += 1
+            gb += size / 1e9
+            print(f"  shared: {f.relative_to(MODELS)} -> {dst}", flush=True)
+        except OSError as e:
+            print(f"  couldn't share {f}: {e}", flush=True)
+    if moved:
+        print(f"Shared {moved} of the studio's own file(s), {gb:.1f} GB, in {SHARE_TO} for Choppers and FreeField.",
+              flush=True)
+
+
 def main(argv: list[str]) -> int:
     if os.environ.get("IMAGINATION_LINK_MODELS", "1") == "0":
         return 0
@@ -122,6 +164,7 @@ def main(argv: list[str]) -> int:
             gb += src.stat().st_size / 1e9
             print(f"  {rel} -> {src}", flush=True)
     print(f"Shared models: linked {linked} file(s), {gb:.1f} GB Imagination Studio won't download again.", flush=True)
+    share(found)
 
     dups = duplicates(found)
     dup_gb = sum(f.stat().st_size for f, _ in dups) / 1e9
