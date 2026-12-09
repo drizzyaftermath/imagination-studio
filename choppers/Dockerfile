@@ -7,13 +7,18 @@
 FROM nvidia/cuda:13.0.3-devel-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 LANG=C.UTF-8
 # git/ffmpeg/curl: the installer's own needs; unzip: Finish; build tools: the CUDA engines; the libraries Playwright's
-# Chromium needs (motion graphics); ttyd: our web terminal (RunPod's own needs RunPod's /start.sh, which this hasn't)
+# Chromium needs (motion graphics)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ffmpeg curl ca-certificates unzip xz-utils sudo build-essential cmake pkg-config python3 python3-venv \
-      ttyd procps less nano tmux \
+      procps less nano tmux \
       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 \
       libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 libdrm2 fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
+# ttyd: our web terminal (RunPod's own needs RunPod's /start.sh, which this image hasn't). The project's own static
+# build from its GitHub release, checksum checked, so it doesn't depend on a distribution packaging it.
+RUN curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 \
+ && echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  /usr/local/bin/ttyd" | sha256sum -c - \
+ && chmod +x /usr/local/bin/ttyd
 # uv: the installer makes the studio's Python 3.12 environment with it (in the volume, so a new Pod reuses it)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY . /opt/imagination
