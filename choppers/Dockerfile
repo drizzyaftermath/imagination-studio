@@ -1,0 +1,26 @@
+# Ours (Choppers): a runtime image for Imagination Studio on a RunPod Pod. Upstream ships no runtime image (its
+# Dockerfile.ghcr is a carrier of prebuilt engines for a DGX Spark and a Mac), so this is the machine its NVIDIA Linux
+# install expects (docs/rtx-pro-6000.md: Ubuntu 24.04, CUDA 13 toolkit, git, ffmpeg, curl), the studio's code
+# unchanged in /opt/imagination, and our parts in /opt/choppers. No models and no Python environment in the image:
+# choppers/entry.sh runs the studio's own installer into the volume (/workspace/imagination) on the first start.
+# Built by .github/workflows/choppers-image.yml as ghcr.io/drizzyaftermath/imagination-studio:latest.
+FROM nvidia/cuda:13.0.3-devel-ubuntu24.04
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 LANG=C.UTF-8
+# git/ffmpeg/curl: the installer's own needs; unzip: Finish; build tools: the CUDA engines; the libraries Playwright's
+# Chromium needs (motion graphics); ttyd: our web terminal (RunPod's own needs RunPod's /start.sh, which this hasn't)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git ffmpeg curl ca-certificates unzip xz-utils sudo build-essential cmake pkg-config python3 python3-venv \
+      ttyd procps less nano tmux \
+      libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 \
+      libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 libdrm2 fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*
+# uv: the installer makes the studio's Python 3.12 environment with it (in the volume, so a new Pod reuses it)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+COPY . /opt/imagination
+COPY choppers/pod_guard.py choppers/entry.sh choppers/link_models.py choppers/status_page.py /opt/choppers/
+RUN chmod +x /opt/choppers/entry.sh \
+ && CHOPPERS_RUN=/tmp/guardtest CHOPPERS_GUARD_CONFIG=/dev/null CHOPPERS_GUARD_FOR=imagination python3 /opt/choppers/pod_guard.py status \
+ && IMAGINATION_DATA=/tmp/guardtest SPARK_MODELS=/tmp/guardtest/models IMAGINATION_SHARED_MODELS=/tmp/none python3 /opt/choppers/link_models.py \
+ && rm -rf /tmp/guardtest
+EXPOSE 7870 7681
+CMD ["bash", "/opt/choppers/entry.sh"]

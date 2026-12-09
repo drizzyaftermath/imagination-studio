@@ -1,0 +1,53 @@
+# Ours (Choppers): builds ghcr.io/drizzyaftermath/imagination-studio:latest = a CUDA 13 runtime for Imagination Studio
+# on a RunPod Pod, with the studio's code unchanged and our parts from choppers/ (see choppers/README.md).
+# Upstream has no runtime image of its own, so this is the only image built from this copy.
+name: Choppers image
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md", "samples/**", "tests/**", "mac/**", "**/*.ps1"]
+  workflow_dispatch:
+
+concurrency:
+  group: choppers-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Room for a CUDA image (the runner starts with ~14 GB free)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af > /dev/null
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/imagination-studio" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: choppers/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
+          cache-to: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache,mode=max
+      - run: echo "### Pushed ${{ steps.meta.outputs.image }}:latest (sha-${{ steps.meta.outputs.sha }})" >> "$GITHUB_STEP_SUMMARY"

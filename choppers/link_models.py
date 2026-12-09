@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Ours (Choppers): lets Imagination Studio reuse models that are already on the volume instead of downloading them again.
+
+The studio's installer looks for each model at one place under its models folder (SPARK_MODELS, here
+/workspace/imagination/models/<folder>/<file>) and skips a download when the file is there. Before the installer and
+the studio start, this links every file the installer would fetch that already exists in the shared folders (the
+Choppers models /workspace/models, Choppers' ComfyUI models and FreeField's /workspace/freefield/models, any subfolder)
+into that place. The list of files is read from the studio's own code (app/discover.py: the installer's `fetch` lines
+and the Library workflows' models), so it follows upstream when we sync. Only exact file names are linked (and only
+model weights, not small config files), nothing is copied or moved, and removing a link never touches the original.
+
+Duplicates: a file the studio downloaded itself that is also in a shared folder (same name and size, like the
+Choppers image's dedupe_models.sh) wastes space. Each start lists them in /workspace/imagination/duplicates.txt and
+deletes nothing. To free the space, replace each with a link to the shared copy: run
+`python3 /opt/choppers/link_models.py --dedupe` in the Pod's terminal, or set IMAGINATION_DEDUPE=1 on the Pod.
+
+  link_models.py            link, and list duplicates (the Pod runs this at start)
+  link_models.py --dedupe   link, and replace the listed duplicates with links
+
+  IMAGINATION_SHARED_MODELS  folders to look in, separated by ":"
+                             (default /workspace/models:/workspace/ComfyUI/models:/workspace/freefield/models)
+  IMAGINATION_LINK_MODELS=0  turns this off
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(os.environ.get("IMAGINATION_ROOT", "/opt/imagination"))
+DATA = Path(os.environ.get("IMAGINATION_DATA", "/workspace/imagination"))
+MODELS = Path(os.environ.get("SPARK_MODELS", str(DATA / "models")))
+SHARED = os.environ.get("IMAGINATION_SHARED_MODELS",
+                        "/workspace/models:/workspace/ComfyUI/models:/workspace/freefield/models")
+WEIGHTS = (".safetensors", ".gguf", ".pt", ".pth", ".bin", ".ckpt", ".onnx")
+
+
+def wanted() -> dict[str, set[Path]]:
+    """file name -> where under MODELS the studio expects it (read from the studio's own app/discover.py)."""
+    sys.path.insert(0, str(ROOT / "app"))
+    try:
+        import discover  # upstream's: stdlib only at import
+        fetches = discover.spark_fetches()
+        workflows = discover.workflow_models()
+    except Exception as e:  # upstream changed shape: link nothing, the installer downloads as usual
+        print(f"Shared models: can't read the studio's model list ({e}); nothing linked.", flush=True)
+        return {}
+    out: dict[str, set[Path]] = {}
+    for _repo, folder, file in fetches:
+        rel = Path(folder) / file
+        if rel.name.endswith(WEIGHTS):
+            out.setdefault(rel.name, set()).add(rel)
+    for folder, name, _sha in workflows:
+        rel = Path("Workflows-Comfy") / folder / name
+        if name.endswith(WEIGHTS):
+            out.setdefault(name, set()).add(rel)
+    return out
+
+
+def find(names: set[str], roots: list[Path], skip: Path) -> dict[str, list[Path]]:
+    """Where each wanted file already is (real files, followed through links, never inside our own folder)."""
+    found: dict[str, list[Path]] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for d, dirs, files in os.walk(root, followlinks=True):
+            try:
+                if Path(d).resolve().is_relative_to(skip):
+                    dirs[:] = []
+                    continue
+            except OSError:
+                continue
+            for f in files:
+                if f in names:
+                    p = Path(d) / f
+                    try:
+                        if p.is_file() and p.stat().st_size > 0 and not p.resolve().is_relative_to(skip):
+                            found.setdefault(f, []).append(p)
+                    except OSError:
+                        pass
+    return found
+
+
+def duplicates(found: dict[str, list[Path]]) -> list[tuple[Path, Path]]:
+    """The studio's own downloaded files that also sit in a shared folder with the same name and size."""
+    out = []
+    if not MODELS.is_dir():
+        return out
+    for f in sorted(MODELS.rglob("*")):
+        if f.is_symlink() or not f.is_file() or f.name not in found:
+            continue
+        size = f.stat().st_size
+        twin = next((p for p in found[f.name] if p.stat().st_size == size and not p.samefile(f)), None)
+        if twin:
+            out.append((f, twin))
+    return out
+
+
+def main(argv: list[str]) -> int:
+    if os.environ.get("IMAGINATION_LINK_MODELS", "1") == "0":
+        return 0
+    apply = "--dedupe" in argv or os.environ.get("IMAGINATION_DEDUPE") == "1"
+    want = wanted()
+    if not want:
+        return 0
+    roots = [Path(r) for r in SHARED.split(":") if r.strip()]
+    skip = MODELS.resolve() if MODELS.exists() else MODELS
+    found = find(set(want), roots, skip)
+    linked = gb = 0
+    for name, places in sorted(want.items()):
+        for rel in sorted(places):
+            dst = MODELS / rel
+            if dst.is_symlink() and not dst.exists():
+                dst.unlink()                      # a link to a file that's gone: let the studio download it
+            if dst.exists() or name not in found:
+                continue
+            # the same folder name as the studio's (diffusion_models, vae, ...) wins over any other subfolder
+            src = next((p for p in found[name] if p.parent.name == rel.parent.name), found[name][0])
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.symlink_to(src)
+            linked += 1
+            gb += src.stat().st_size / 1e9
+            print(f"  {rel} -> {src}", flush=True)
+    print(f"Shared models: linked {linked} file(s), {gb:.1f} GB Imagination Studio won't download again.", flush=True)
+
+    dups = duplicates(found)
+    dup_gb = sum(f.stat().st_size for f, _ in dups) / 1e9
+    report = DATA / "duplicates.txt"
+    if not dups:
+        report.unlink(missing_ok=True)
+        print("Duplicates: none.", flush=True)
+        return 0
+    if not apply:
+        DATA.mkdir(parents=True, exist_ok=True)
+        report.write_text(
+            f"{len(dups)} file(s), {dup_gb:.1f} GB, are both in Imagination Studio's folder and in a shared models folder\n"
+            "(same name and size). Nothing was deleted. To free the space, replace the studio's copies with links:\n"
+            "  python3 /opt/choppers/link_models.py --dedupe\n\n"
+            + "".join(f"{f.stat().st_size / 1e9:6.2f} GB  {f}\n          same as {twin}\n" for f, twin in dups),
+            encoding="utf-8")
+        print(f"Duplicates: {len(dups)} file(s), {dup_gb:.1f} GB, listed in {report} (nothing deleted).", flush=True)
+        return 0
+    freed = 0
+    for f, twin in dups:
+        tmp = f.with_name(f.name + ".link")
+        tmp.unlink(missing_ok=True)
+        tmp.symlink_to(twin)
+        size = f.stat().st_size
+        os.replace(tmp, f)                       # the link takes the file's place in one step
+        freed += size
+        print(f"  replaced with a link: {f} -> {twin}", flush=True)
+    report.unlink(missing_ok=True)
+    print(f"Duplicates: replaced {len(dups)} file(s) with links, freed {freed / 1e9:.1f} GB.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

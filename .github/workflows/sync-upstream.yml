@@ -1,0 +1,58 @@
+# Ours (Choppers), not upstream's. Pulls Keys-Wasserman/Imagination-Studio-by-keys-Wasserman's new commits into this copy.
+# - Every Monday it only checks, and the run's summary lists what is new upstream.
+# - Actions › "Sync from upstream" › Run workflow merges upstream/main into main, pushes it, and starts the image
+#   build. On a conflict it stops and changes nothing: run choppers/sync_upstream.sh on your computer instead.
+name: Sync from upstream
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      merge:
+        description: "Merge into main and rebuild the image (off: only check)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch upstream
+        id: up
+        run: |
+          git remote add upstream https://github.com/Keys-Wasserman/Imagination-Studio-by-keys-Wasserman
+          git fetch upstream main
+          n=$(git rev-list --count HEAD..upstream/main)
+          echo "behind=$n" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Upstream has $n new commit(s)"
+            echo '```'
+            git log --oneline HEAD..upstream/main | head -50
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Merge and push
+        if: github.event_name == 'workflow_dispatch' && inputs.merge && steps.up.outputs.behind != '0'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort
+            echo "### Conflict: nothing was changed. Run choppers/sync_upstream.sh on your computer and fix it there." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git push origin HEAD:main
+          echo "### Merged and pushed" >> "$GITHUB_STEP_SUMMARY"
+      # A push made by this workflow doesn't start other workflows by itself, so start the image build here.
+      - name: Rebuild the image
+        if: github.event_name == 'workflow_dispatch' && inputs.merge && steps.up.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run choppers-image.yml --ref main --repo "$GITHUB_REPOSITORY"

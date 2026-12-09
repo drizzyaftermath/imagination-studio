@@ -1,0 +1,7 @@
+# Ours: what the image doesn't need (BuildKit reads this file for choppers/Dockerfile only)
+.git
+samples
+docs/screenshots
+tests
+mac
+**/__pycache__
