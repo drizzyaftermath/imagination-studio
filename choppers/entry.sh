@@ -75,8 +75,9 @@ fi
 
 # ---- web terminal on port 7681: user "imagination", password = the passcode --------------------------------------
 # The image has no RunPod /start.sh, so RunPod's own Web Terminal, SSH and Jupyter don't run on it.
+# -d 3: errors and warnings only (ttyd's default level also logs every request and the login, encoded, at start).
 if [ "${CHOPPERS_TERMINAL:-1}" != "0" ] && command -v ttyd >/dev/null; then
-  (cd /workspace && exec ttyd -p 7681 -W -t titleFixed="Imagination Studio Pod" -c "imagination:$pass" bash) \
+  (cd /workspace && exec ttyd -d 3 -p 7681 -W -t titleFixed="Imagination Studio Pod" -c "imagination:$pass" bash) \
     >> "$D/terminal.log" 2>&1 &
 fi
 
@@ -134,5 +135,14 @@ if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "${INSTALLED_FILE:-$D/installe
 fi
 
 [ -x "$PREFIX/venv/bin/python" ] || { log "no studio environment: see $D/install.log"; exec python3 /opt/choppers/status_page.py "$D/install.log" --failed; }
-log "starting the studio on port 7870"
-cd "$APP" && exec bash "$APP/scripts/app.sh"
+# The studio runs under a loop: if it stops (a crash, or its own Quit/restart, which expects its desktop launcher to
+# start it again), it's started again here instead of leaving port 7870 dead. Its output: /workspace/imagination/studio.log
+log "starting the studio on port 7870 (log: $D/studio.log)"
+cd "$APP" || exit 1
+while true; do
+  echo "==> $(date -u '+%F %T UTC') studio starting" >> "$D/studio.log"
+  bash "$APP/scripts/app.sh" >> "$D/studio.log" 2>&1
+  code=$?
+  echo "==> $(date -u '+%F %T UTC') studio stopped (exit $code); starting it again in 5 s" | tee -a "$D/studio.log"
+  sleep 5
+done
