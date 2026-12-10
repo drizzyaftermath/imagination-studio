@@ -24,7 +24,8 @@ APP=/opt/imagination
 mkdir -p "$D/home" "$D/opt" "$D/models" "$D/studio"
 export HOME="$D/home" PREFIX="$D/opt" SPARK_MODELS="$D/models" STUDIO_HOME="$D/studio"
 export HOST=0.0.0.0 PORT=7870 IMAGINATION_DATA="$D" IMAGINATION_ROOT="$APP"
-export PATH="$HOME/.local/bin:/usr/local/cuda/bin:$PATH"
+BASE_PATH="/usr/local/cuda/bin:$PATH"
+export PATH="$HOME/.local/bin:$BASE_PATH"
 # uv's download cache on the Pod's own disk, not the network volume (hard links don't work across the two and the
 # volume is slow for many small files); the environment itself still goes to the volume (PREFIX)
 export UV_CACHE_DIR="${UV_CACHE_DIR:-/root/.cache/uv}" UV_LINK_MODE=copy
@@ -50,7 +51,10 @@ else
   log "this volume refuses some file operations (a global volume?): the studio's environment goes on the Pod's own disk"
   mkdir -p /root/imagination/home /root/imagination/opt
   export HOME=/root/imagination/home PREFIX=/root/imagination/opt
-  export PATH="$HOME/.local/bin:$PATH"
+  # nothing of the volume in PATH: every program the studio starts (nvidia-smi every few seconds, ffmpeg, git) would
+  # first look for itself there, and on a global volume each such look-up of a missing file is a slow remote call;
+  # they piled up until the studio stopped answering
+  export PATH="$HOME/.local/bin:$BASE_PATH"
   [ "$LINKS_OK" = 1 ] || export IMAGINATION_LINK_MODELS=0   # no links possible: shared models can't be linked here
   # the install marker belongs with the environment
   INSTALLED_FILE=/root/imagination/installed
