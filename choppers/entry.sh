@@ -34,19 +34,28 @@ if [ -n "${RUNPOD_POD_ID:-}" ]; then
 fi
 log() { printf '[choppers] %s\n' "$*"; }
 
-# Some volumes (RunPod's global volumes among them, it seems) don't take symbolic links, which a Python environment and
-# our shared-model links need. Then the environment, uv's Python and the engines go to the Pod's own disk (built again
-# on each new Pod, about 10 minutes), the models and everything else stay on the volume, and no links are made.
-rm -f "$D/.symlink-test"
-if ln -s /dev/null "$D/.symlink-test" 2>/dev/null && [ -L "$D/.symlink-test" ]; then
-  rm -f "$D/.symlink-test"
+# RunPod's global volumes (and some network ones) refuse part of what a Python environment needs: symbolic links,
+# setting permissions or file times ("Operation not permitted"). Probe once; on such a volume the environment, uv's
+# Python and the engines go to the Pod's own disk (built again on each new Pod, about 10 to 15 minutes), while the
+# models, the studio folder and the logs stay on the volume.
+probe="$D/.probe-$$"
+volume_ok() {
+  rm -rf "$probe" && mkdir -p "$probe" && : > "$probe/f" && chmod 755 "$probe/f" && touch -d '2020-01-01' "$probe/f" \
+    && ln -s f "$probe/l" && [ -L "$probe/l" ] && mv "$probe/f" "$probe/g"
+}
+if volume_ok 2>/dev/null; then
+  LINKS_OK=1
 else
-  rm -f "$D/.symlink-test"
-  log "this volume doesn't take symbolic links: the studio's environment goes on the Pod's own disk"
+  LINKS_OK=0; ln -s f "$probe/l2" 2>/dev/null && [ -L "$probe/l2" ] && LINKS_OK=1
+  log "this volume refuses some file operations (a global volume?): the studio's environment goes on the Pod's own disk"
   mkdir -p /root/imagination/home /root/imagination/opt
-  export HOME=/root/imagination/home PREFIX=/root/imagination/opt IMAGINATION_LINK_MODELS=0
+  export HOME=/root/imagination/home PREFIX=/root/imagination/opt
   export PATH="$HOME/.local/bin:$PATH"
+  [ "$LINKS_OK" = 1 ] || export IMAGINATION_LINK_MODELS=0   # no links possible: shared models can't be linked here
+  # the install marker belongs with the environment
+  INSTALLED_FILE=/root/imagination/installed
 fi
+rm -rf "$probe" 2>/dev/null
 
 # ---- the passcode = the studio's access key (app/access.py: <studio folder>/access-key, 0600) --------------------
 # The app sets IMAGINATION_PASSCODE; without it the studio's own key is kept (or made once). Either way it's also in
@@ -88,10 +97,10 @@ CAP="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | he
 if [ -n "$CAP" ] && [ -f "$D/gpu_arch" ] && [ "$(cat "$D/gpu_arch")" != "$CAP" ]; then
   log "GPU architecture changed ($(cat "$D/gpu_arch") -> $CAP): rebuilding the engines"
   rm -f "$PREFIX/tf-h3/commit" "$PREFIX/music3/commit" "$PREFIX/drama3/commit"
-  rm -f "$D/installed"
+  rm -f "${INSTALLED_FILE:-$D/installed}"
 fi
 WANT="$(cat "$APP/VERSION") $CAP$FLAGS"
-if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "$D/installed" 2>/dev/null)" != "$WANT" ]; then
+if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "${INSTALLED_FILE:-$D/installed}" 2>/dev/null)" != "$WANT" ]; then
   log "installing Imagination Studio $(cat "$APP/VERSION") into $D (flags:${FLAGS:- none, the core}). Log: $D/install.log"
   # a page on port 7870 says what's going on until the studio is up
   python3 /opt/choppers/status_page.py "$D/install.log" &
@@ -114,12 +123,12 @@ if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "$D/installed" 2>/dev/null)" !
     fi
     # shellcheck disable=SC2086
     bash "$APP/oneshot-setup-rtx-6000.sh" --yes --no-render $FLAGS < /dev/null || ok=0
-    [ "$ok" = 1 ] && echo "$WANT" > "$D/installed" && echo "==> installed"
+    [ "$ok" = 1 ] && echo "$WANT" > "${INSTALLED_FILE:-$D/installed}" && echo "==> installed"
     [ -z "$CAP" ] || echo "$CAP" > "$D/gpu_arch"
   } 2>&1 | tee -a "$D/install.log"
   kill "$KEEP" "$STATUS" 2>/dev/null
   wait "$STATUS" 2>/dev/null
-  [ -s "$D/installed" ] || log "the install didn't finish (see $D/install.log); starting what's there"
+  [ -s "${INSTALLED_FILE:-$D/installed}" ] || log "the install didn't finish (see $D/install.log); starting what's there"
   # the shared models again: files the install has just made room for, and the duplicates list
   python3 /opt/choppers/link_models.py >/dev/null 2>&1 || true
 fi

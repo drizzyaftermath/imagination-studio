@@ -73,6 +73,14 @@ passcode. The Choppers app shows it as **Terminal** on an Imagination Studio Pod
 In it, `HOME` and `PREFIX` are the studio's, so the upstream docs' commands work as written, e.g.
 `bash /opt/imagination/oneshot-setup-rtx-6000.sh --music` (then restart the Pod).
 
+## Global volumes
+
+RunPod's global volumes refuse some file operations a Python environment needs (setting permissions or file times,
+on some also symbolic links: "Operation not permitted"). `entry.sh` tests the volume at each start; on such a volume
+the environment, uv's Python and the CUDA engines go to the Pod's own disk (`/root/imagination`, built again on each
+new Pod, about 10 to 15 minutes; give the Pod 80 GB of container disk), while the models, the studio folder
+(projects, renders) and the logs stay on the volume. Shared models are linked only where the volume takes links.
+
 ## Volume layout (works next to Choppers and FreeField, also on a global volume)
 
 Imagination Studio keeps everything in `/workspace/imagination` (`home/`, `opt/` = PREFIX, `models/`, `studio/` =
