@@ -25,11 +25,28 @@ mkdir -p "$D/home" "$D/opt" "$D/models" "$D/studio"
 export HOME="$D/home" PREFIX="$D/opt" SPARK_MODELS="$D/models" STUDIO_HOME="$D/studio"
 export HOST=0.0.0.0 PORT=7870 IMAGINATION_DATA="$D" IMAGINATION_ROOT="$APP"
 export PATH="$HOME/.local/bin:/usr/local/cuda/bin:$PATH"
+# uv's download cache on the Pod's own disk, not the network volume (hard links don't work across the two and the
+# volume is slow for many small files); the environment itself still goes to the volume (PREFIX)
+export UV_CACHE_DIR="${UV_CACHE_DIR:-/root/.cache/uv}" UV_LINK_MODE=copy
 # RunPod's proxy reaches the studio as https://<pod id>-7870.proxy.runpod.net: the studio refuses names it doesn't know
 if [ -n "${RUNPOD_POD_ID:-}" ]; then
   export STUDIO_ALLOWED_HOSTS="${RUNPOD_POD_ID}-7870.proxy.runpod.net${STUDIO_ALLOWED_HOSTS:+,$STUDIO_ALLOWED_HOSTS}"
 fi
 log() { printf '[choppers] %s\n' "$*"; }
+
+# Some volumes (RunPod's global volumes among them, it seems) don't take symbolic links, which a Python environment and
+# our shared-model links need. Then the environment, uv's Python and the engines go to the Pod's own disk (built again
+# on each new Pod, about 10 minutes), the models and everything else stay on the volume, and no links are made.
+rm -f "$D/.symlink-test"
+if ln -s /dev/null "$D/.symlink-test" 2>/dev/null && [ -L "$D/.symlink-test" ]; then
+  rm -f "$D/.symlink-test"
+else
+  rm -f "$D/.symlink-test"
+  log "this volume doesn't take symbolic links: the studio's environment goes on the Pod's own disk"
+  mkdir -p /root/imagination/home /root/imagination/opt
+  export HOME=/root/imagination/home PREFIX=/root/imagination/opt IMAGINATION_LINK_MODELS=0
+  export PATH="$HOME/.local/bin:$PATH"
+fi
 
 # ---- the passcode = the studio's access key (app/access.py: <studio folder>/access-key, 0600) --------------------
 # The app sets IMAGINATION_PASSCODE; without it the studio's own key is kept (or made once). Either way it's also in
@@ -85,6 +102,12 @@ if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "$D/installed" 2>/dev/null)" !
   python3 /opt/choppers/pod_guard.py extend 15 >/dev/null 2>&1
   {
     echo "==> $(date -u '+%F %T UTC') install $WANT"
+    # what CUDA 13's PyTorch needs from the host: an NVIDIA driver 580 or newer
+    DRV="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')"
+    echo "  GPU: $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -1), driver ${DRV:-?}, $(df -h --output=avail "$D" | tail -1 | tr -d ' ') free on the volume"
+    if [ -n "$DRV" ] && [ "${DRV%%.*}" -lt 580 ] 2>/dev/null; then
+      echo "  ✗ this Pod's NVIDIA driver is $DRV; the studio's PyTorch (CUDA 13) needs 580 or newer. Terminate the Pod and deploy again (another machine), or pick CUDA 13 in RunPod's filter."
+    fi
     ok=1
     if [ -x "$PREFIX/venv/bin/python" ] && [ "$(cat "$PREFIX/VERSION" 2>/dev/null)" != "$(cat "$APP/VERSION")" ]; then
       bash "$APP/oneshot-setup-rtx-6000.sh" --upgrade --yes || ok=0

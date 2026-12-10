@@ -19,6 +19,16 @@ FAILED = "--failed" in sys.argv
 STARTED = time.time()
 
 
+def errors() -> list[str]:
+    """The install's own failure lines (✗, "error:"), the last few, shortened: what went wrong, without the log."""
+    try:
+        lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    bad = [l.strip() for l in lines if "\u2717" in l or "error:" in l.lower() or l.startswith("Traceback")]
+    return [l[:300] for l in bad[-5:]]
+
+
 def steps() -> list[str]:
     try:
         lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -41,6 +51,8 @@ class Page(BaseHTTPRequestHandler):
                 "<body style='font:16px system-ui;max-width:640px;margin:40px auto;padding:0 16px;color:#ddd;background:#111'>"
                 f"<h2>Imagination Studio</h2><p>{html.escape(head)}</p>"
                 + ("<p>Steps so far:</p><ul>" + "".join(f"<li>{html.escape(s)}</li>" for s in done) + "</ul>" if done else "")
+                + ("<p>What went wrong:</p><pre style='white-space:pre-wrap;color:#f99'>"
+                   + html.escape("\n".join(errors())) + "</pre>" if FAILED and errors() else "")
                 + "<p style='color:#888;font-size:13px'>Imagination Studio by keys+Wasserman (Keys (drowzeys) and Sam "
                   "Wasserman / Wasserman Productions), powered by TensorFold. Apache-2.0.</p></body>")
         data = body.encode()
