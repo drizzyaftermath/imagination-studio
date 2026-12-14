@@ -247,7 +247,7 @@ def wait(ids: list[str]) -> dict[str, dict]:
 def export_body(project: dict, state: dict) -> dict:
     params = {"clips": [{k: one[k] for k in ("path", "in", "out", "duration")} for one in project["timeline"]],
               "width": state["width"], "height": state["height"]}
-    if state["song"]["take"]:
+    if state["song"]["take"] and not state.get("music_video"):  # a music video's song is laid here, the clips' sound left out
         params["soundtrack"] = {"take": state["song"]["take"], "music_db": state["music_db"]}
     return {"kind": "export", "title": "Rough cut: " + state["title"], "params": params}
 
@@ -328,12 +328,12 @@ def follow(project_id: str) -> None:
         if finished.get("status") != "done" or not finished.get("outputs"):
             raise RuntimeError("the export " + str(finished.get("status")) + (": " + str(finished.get("error"))[-300:] if finished.get("error") else ""))
         video = finished["outputs"][0]
-        if not state["song"]["take"]:  # a voice take or a sound file: laid under the finished export here
+        if not state["song"]["take"] or state.get("music_video"):  # a voice take, a sound file or a music video's song: laid here
             stage("song")
             import music
             target = inside(video)
             mixed = target.with_suffix(".song.mp4")
-            music.lay(target, inside(state["song"]["path"]), mixed, float(state["music_db"]))
+            music.lay(target, inside(state["song"]["path"]), mixed, float(state["music_db"]), clip_sound=not state.get("music_video"))
             mixed.replace(target)
         stage("files", video=video)
         files = editor_files(project, state)
@@ -368,7 +368,7 @@ def number(body: dict, key: str, default, low, high, kind=float):
 @router.post("/api/roughcut")
 def make(body: dict) -> dict:
     """{clips?: [paths] | film: id, song: path or take id, cut, foley, order, align?, title, width, height, music_db?,
-    seed?}: the rough cut planned, its project made and its first jobs queued. Returns {project, job, foley, beats,
+    seed?, music_video?}: the rough cut planned, its project made and its first jobs queued. Returns {project, job, foley, beats,
     timeline, dropped}."""
 
     body = body or {}
@@ -382,7 +382,8 @@ def make(body: dict) -> dict:
     width = number(body, "width", None, 256, 4096, int)
     height = number(body, "height", None, 256, 4096, int)
     import music
-    music_db = number(body, "music_db", music.MUSIC_DB, -30, 0)
+    music_video = bool(body.get("music_video"))  # the song is the only sound, at its own level: the clips' sound is left out
+    music_db = number(body, "music_db", 0.0 if music_video else music.MUSIC_DB, -30, 0)
     seed = number(body, "seed", random.randrange(1 << 30), 0, 1 << 31, int)
     if body.get("film") and body.get("clips"):
         raise HTTPException(400, "give a film or clips, not both")
@@ -434,14 +435,15 @@ def make(body: dict) -> dict:
             foley[one["path"]] = job["id"]
     project = new_project(title)
     project["timeline"] = [{k: one[k] for k in ("path", "in", "out", "duration")} for one in laid["timeline"]]
-    if song["take"]:
+    if song["take"] and not music_video:
         project["soundtrack"] = {"take": song["take"], "music_db": music_db}
     project["roughcut"] = {"song": song["path"], "cut": cut, "order": order, "foley": bool(foley), "bpm": found["bpm"]}
     save_project(project)
     summary = {k: found.get(k) for k in ("bpm", "bars", "confidence", "first", "duration")}
     state = {"project": project["id"], "title": title, "stage": "foley" if foley else "export", "song": song, "cut": cut, "order": order,
              "seed": seed, "music_db": music_db, "width": width, "height": height, "foley": foley, "job": None,
-             "beats": summary, "cuts": len(laid["timeline"]), "dropped": laid["dropped"], "notes": [], "created": time.time()}
+             "beats": summary, "cuts": len(laid["timeline"]), "dropped": laid["dropped"], "notes": [], "created": time.time(),
+             "music_video": music_video}
     if not foley:
         state["job"] = queue(export_body(project, state))["id"]
     save_state(state)

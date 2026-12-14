@@ -21,6 +21,7 @@ os.environ.setdefault("STUDIO_HOME", str(Path(tempfile.mkdtemp()) / "Imagination
 sys.path.insert(0, str(ROOT / "app"))
 import server  # noqa: E402
 import beats  # noqa: E402
+import music  # noqa: E402
 import roughcut  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -289,6 +290,19 @@ def test_a_voice_take_or_sound_file_is_laid_under_the_finished_export(stand_in):
     assert state["stage"] == "done", state
     assert "soundtrack" not in stand_in[-1]["params"]  # not a Music take: laid under the export here, after it
     assert "rc-line" in (HOME / state["files"]["fcpxml"]).read_text()
+
+
+def test_a_music_video_lays_its_song_alone_at_its_own_level(stand_in, monkeypatch):
+    laid = []
+    monkeypatch.setattr(music, "lay", lambda video, song, target, music_db=music.MUSIC_DB, duck_db=music.DUCK_DB, log=None, clip_sound=True:
+                        laid.append((Path(song).name, music_db, clip_sound)) or shutil.copyfile(video, target))
+    made = client.post("/api/roughcut", json={"clips": ["renders/rc-one.mp4"], "song": "rc-song", "cut": "beat", "music_video": True}).json()
+    state = finished(made["project"])
+    assert state["stage"] == "done", state
+    assert "soundtrack" not in stand_in[-1]["params"]  # even a Music take is laid here, so the clips' sound can be left out
+    assert laid == [("rc-song.wav", 0.0, False)]
+    project = client.get(f"/api/projects/{made['project']}").json()
+    assert "soundtrack" not in project
 
 
 def test_the_route_refuses_what_it_cannot_cut(stand_in):
