@@ -59,6 +59,9 @@ else
   # they piled up until the studio stopped answering
   export PATH="$HOME/.local/bin:$BASE_PATH"
   [ "$LINKS_OK" = 1 ] || export IMAGINATION_LINK_MODELS=0   # no links possible: shared models can't be linked here
+  # a refused chmod/utime of a volume path is skipped, not raised, in the studio's Python (pyshim/sitecustomize.py):
+  # it took features down (push notifications' keys) while the volume keeps no permissions anyway
+  export PYTHONPATH="/opt/choppers/pyshim${PYTHONPATH:+:$PYTHONPATH}"
   # the install marker belongs with the environment
   INSTALLED_FILE=/root/imagination/installed
 fi
