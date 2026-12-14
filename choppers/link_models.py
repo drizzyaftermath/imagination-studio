@@ -148,9 +148,9 @@ def share(found: dict[str, list[Path]]) -> None:
 
 
 def drop_empty() -> None:
-    """Delete empty (0-byte) weight files under MODELS. None is a real model: they're what an early version of this
-    script left behind on a RunPod global volume, which turned each link it made into an empty file. The studio's
-    models page took such a file for an installed model (the installer itself sees it as missing)."""
+    """Delete empty (0-byte) regular weight files under MODELS: no real model is empty, and the studio's models page
+    would count one as installed (its installer sees it as missing). Links are never touched, working or not: a link
+    itself can show as 0 bytes."""
     if not MODELS.is_dir():
         return
     for f in sorted(MODELS.rglob("*")):
