@@ -147,7 +147,23 @@ def share(found: dict[str, list[Path]]) -> None:
               flush=True)
 
 
+def drop_empty() -> None:
+    """Delete empty (0-byte) weight files under MODELS. None is a real model: they're what an early version of this
+    script left behind on a RunPod global volume, which turned each link it made into an empty file. The studio's
+    models page took such a file for an installed model (the installer itself sees it as missing)."""
+    if not MODELS.is_dir():
+        return
+    for f in sorted(MODELS.rglob("*")):
+        try:
+            if f.name.endswith(WEIGHTS) and not f.is_symlink() and f.is_file() and f.stat().st_size == 0:
+                f.unlink()
+                print(f"  removed an empty file: {f.relative_to(MODELS)}", flush=True)
+        except OSError as e:
+            print(f"  couldn't remove the empty file {f}: {e}", flush=True)
+
+
 def main(argv: list[str]) -> int:
+    drop_empty()                                  # also where links are off: that's where the empty files are
     if os.environ.get("IMAGINATION_LINK_MODELS", "1") == "0":
         return 0
     apply = "--dedupe" in argv or os.environ.get("IMAGINATION_DEDUPE") == "1"
