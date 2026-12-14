@@ -18,6 +18,8 @@
 #   HF_TOKEN                  for the gated models (FLUX3-K, Stable Audio Open)
 #   CHOPPERS_GUARD=0          no auto-stop     CHOPPERS_TERMINAL=0   no web terminal
 #   IMAGINATION_LINK_MODELS=0 don't link shared models     IMAGINATION_DEDUPE=1  replace duplicates with links
+#   TS_AUTHKEY                a Tailscale auth key: the Pod joins your tailnet (tailscale.sh), for brains and agents
+#   IMAGINATION_TAILSCALE=0   no Tailscale
 set -u
 D=/workspace/imagination
 APP=/opt/imagination
@@ -44,10 +46,11 @@ volume_ok() {
   rm -rf "$probe" && mkdir -p "$probe" && : > "$probe/f" && chmod 755 "$probe/f" && touch -d '2020-01-01' "$probe/f" \
     && ln -s f "$probe/l" && [ -L "$probe/l" ] && mv "$probe/f" "$probe/g"
 }
+export IMAGINATION_VOLUME_OK=1
 if volume_ok 2>/dev/null; then
   LINKS_OK=1
 else
-  LINKS_OK=0; ln -s f "$probe/l2" 2>/dev/null && [ -L "$probe/l2" ] && LINKS_OK=1
+  IMAGINATION_VOLUME_OK=0 LINKS_OK=0; ln -s f "$probe/l2" 2>/dev/null && [ -L "$probe/l2" ] && LINKS_OK=1
   log "this volume refuses some file operations (a global volume?): the studio's environment goes on the Pod's own disk"
   mkdir -p /root/imagination/home /root/imagination/opt
   export HOME=/root/imagination/home PREFIX=/root/imagination/opt
@@ -83,6 +86,12 @@ fi
 if [ "${CHOPPERS_TERMINAL:-1}" != "0" ] && command -v ttyd >/dev/null; then
   (cd /workspace && exec ttyd -d 3 -p 7681 -W -t titleFixed="Imagination Studio Pod" -c "imagination:$pass" bash) \
     >> "$D/terminal.log" 2>&1 &
+fi
+
+# ---- Tailscale (userspace networking): the studio's brains and agents answer only on the machine itself or through
+#      its Tailscale address; `tailscale serve` gives the studio a https://<name>.<tailnet>.ts.net address ----------------
+if [ "${IMAGINATION_TAILSCALE:-1}" != "0" ] && command -v tailscaled >/dev/null; then
+  bash /opt/choppers/tailscale.sh >> "$D/tailscale.log" 2>&1 &
 fi
 
 # ---- shared models: link what's already on the volume instead of downloading it again ------------------------------

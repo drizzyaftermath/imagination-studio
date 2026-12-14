@@ -21,9 +21,12 @@ RUN curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/d
  && chmod +x /usr/local/bin/ttyd
 # uv: the installer makes the studio's Python 3.12 environment with it (in the volume, so a new Pod reuses it)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# Tailscale (tailscale.sh): the project's own static binaries from its official image, pinned
+COPY --from=docker.io/tailscale/tailscale:v1.98.10 /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
 COPY . /opt/imagination
-COPY choppers/pod_guard.py choppers/entry.sh choppers/link_models.py choppers/status_page.py /opt/choppers/
+COPY choppers/pod_guard.py choppers/entry.sh choppers/link_models.py choppers/status_page.py choppers/tailscale.sh /opt/choppers/
 RUN chmod +x /opt/choppers/entry.sh \
+ && tailscale version && bash -n /opt/choppers/tailscale.sh \
  && CHOPPERS_RUN=/tmp/guardtest CHOPPERS_GUARD_CONFIG=/dev/null CHOPPERS_GUARD_FOR=imagination python3 /opt/choppers/pod_guard.py status \
  && IMAGINATION_DATA=/tmp/guardtest SPARK_MODELS=/tmp/guardtest/models IMAGINATION_SHARED_MODELS=/tmp/none python3 /opt/choppers/link_models.py \
  && rm -rf /tmp/guardtest

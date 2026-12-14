@@ -73,6 +73,21 @@ passcode. The Choppers app shows it as **Terminal** on an Imagination Studio Pod
 In it, `HOME` and `PREFIX` are the studio's, so the upstream docs' commands work as written, e.g.
 `bash /opt/imagination/oneshot-setup-rtx-6000.sh --music` (then restart the Pod).
 
+## Tailscale (brains and agents, tailscale.sh)
+
+The studio's brains and agents answer only on the machine itself or through its Tailscale address, so through
+RunPod's public link they are refused. The image runs Tailscale in userspace-networking mode (a Pod has no
+`/dev/net/tun`) and, once the Pod is signed in, `tailscale serve` passes `https://imagination.<your tailnet>.ts.net`
+(and `http://` on port 80) to the studio. The studio still asks for the passcode there.
+
+- Sign in by itself: make a **reusable, ephemeral** auth key at https://login.tailscale.com/admin/settings/keys and set
+  it as `TS_AUTHKEY` in the Pod's environment (a RunPod secret works: `{{ RUNPOD_SECRET_ts_authkey }}`).
+- Or by hand: in the Pod's terminal run `tailscale up --hostname=imagination` and open the link it prints.
+- HTTPS needs *HTTPS Certificates* on in the Tailscale admin console (DNS page); until then use the `http://` address.
+- `TS_HOSTNAME` changes the name, `IMAGINATION_TAILSCALE=0` turns it off. Log: `/workspace/imagination/tailscale.log`.
+- The node's state is kept in `/workspace/imagination/tailscale`; on a global volume it's on the Pod's own disk, so
+  each new Pod signs in again (automatic with `TS_AUTHKEY`; an ephemeral key removes the old Pod from the tailnet).
+
 ## Global volumes
 
 RunPod's global volumes refuse some file operations a Python environment needs (setting permissions or file times,
