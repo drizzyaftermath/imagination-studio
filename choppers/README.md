@@ -61,9 +61,9 @@ the installer skips it. The list of files is read from the studio's own code (`a
 upstream. The other direction too: a model the studio downloaded itself into a ComfyUI folder (`diffusion_models`,
 `text_encoders`, `vae`, `loras`, ...) is moved into `/workspace/models/<that folder>/` and a link is left behind, so
 Choppers' ComfyUI and FreeField use it without downloading it again (an instant rename on the same volume; it never
-overwrites a file already there; `IMAGINATION_SHARE_MODELS=0` turns it off). It also lists files the studio downloaded itself that are in a shared folder too (same name and size) in
-`/workspace/imagination/duplicates.txt`, and deletes nothing. `python3 /opt/choppers/link_models.py --dedupe` (or
-`IMAGINATION_DEDUPE=1` on the Pod) replaces those with links. `IMAGINATION_LINK_MODELS=0` turns it all off.
+overwrites a file already there; `IMAGINATION_SHARE_MODELS=0` turns it off). Files the studio downloaded itself that are in a shared folder too (same name and size) are replaced with links at
+each start, once it has checked that the volume really holds links (otherwise they're only listed in
+`/workspace/imagination/duplicates.txt`; `IMAGINATION_DEDUPE=0` on the Pod only lists them). `IMAGINATION_LINK_MODELS=0` turns it all off.
 
 ## Web terminal (port 7681)
 
