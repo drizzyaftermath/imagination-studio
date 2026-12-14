@@ -757,6 +757,13 @@ def test_a_song_is_laid_under_a_clip_ducked_under_speech_and_never_clips():
                     "-pix_fmt", "yuv420p", str(silent)], check=True, timeout=120)
     said = music.lay(silent, song, folder / "alone.mp4", music_db=0.0)
     assert not said["ducked"] and said["peak_dbfs"] <= music.PEAK_DBFS
+    # a music video: the clip's own sound left out, the song alone at its level, nothing ducked
+    alone = folder / "video.mp4"
+    said = music.lay(clip, song, alone, music_db=0.0, clip_sound=False)
+    assert not said["ducked"] and said["peak_dbfs"] <= music.PEAK_DBFS
+    high = "highpass=f=700,highpass=f=700"
+    assert level(alone, 2.6, 3.6, high) - level(alone, 0.5, 1.5, high) < 1.0  # the clip's 1 kHz voice is gone: no more there than before it
+    assert abs(level(alone, 2.6, 3.6, low) - level(alone, 0.5, 1.5, low)) < 1.0  # the song is not lowered under it
 
 
 def test_soundtrack_and_export_jobs_take_a_song():

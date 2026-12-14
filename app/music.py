@@ -1075,15 +1075,17 @@ def mix_filter(has_sound: bool, length: float, music_db: float, duck_db: float, 
 
 
 def lay(video: Path, song: Path, target: Path, music_db: float = MUSIC_DB, duck_db: float = DUCK_DB,
-        log=None) -> dict:
+        log=None, clip_sound: bool = True) -> dict:
     """``song`` laid under ``video`` into ``target`` (the picture copied, the sound made again at 256 kb/s AAC): the
     song cut to the clip's length, ducked under its dialogue, no peak over PEAK_DBFS. Runs in the job thread, with
-    a time limit all the same. Returns {"peak_dbfs", "seconds", "ducked"}."""
+    a time limit all the same. ``clip_sound`` False leaves the clip's own sound out (a music video: the song alone).
+    Returns {"peak_dbfs", "seconds", "ducked"}."""
 
     ffmpeg = tool("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("laying a song under a clip needs ffmpeg, which is not installed on this machine")
     length, has_sound = media_seconds(str(video))
+    has_sound = has_sound and clip_sound
     if not length:
         raise RuntimeError(f"cannot read the length of {video.name}")
     limit = PEAK_DBFS - 0.5
