@@ -25,9 +25,9 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY --from=docker.io/tailscale/tailscale:v1.98.10 /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
 COPY . /opt/imagination
 COPY choppers/pyshim /opt/choppers/pyshim
-COPY choppers/pod_guard.py choppers/entry.sh choppers/link_models.py choppers/status_page.py choppers/tailscale.sh choppers/keep_signins.sh /opt/choppers/
+COPY choppers/pod_guard.py choppers/entry.sh choppers/link_models.py choppers/status_page.py choppers/tailscale.sh choppers/keep_signins.sh choppers/build_cache.sh /opt/choppers/
 RUN chmod +x /opt/choppers/entry.sh \
- && tailscale version && bash -n /opt/choppers/tailscale.sh && bash -n /opt/choppers/keep_signins.sh \
+ && tailscale version && bash -n /opt/choppers/tailscale.sh && bash -n /opt/choppers/keep_signins.sh && bash -n /opt/choppers/build_cache.sh \
  && CHOPPERS_RUN=/tmp/guardtest CHOPPERS_GUARD_CONFIG=/dev/null CHOPPERS_GUARD_FOR=imagination python3 /opt/choppers/pod_guard.py status \
  && IMAGINATION_DATA=/tmp/guardtest SPARK_MODELS=/tmp/guardtest/models IMAGINATION_SHARED_MODELS=/tmp/none python3 /opt/choppers/link_models.py \
  && rm -rf /tmp/guardtest

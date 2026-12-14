@@ -19,7 +19,7 @@
 #   CHOPPERS_GUARD=0          no auto-stop     CHOPPERS_TERMINAL=0   no web terminal
 #   IMAGINATION_LINK_MODELS=0 don't link shared models     IMAGINATION_DEDUPE=0  keep duplicates (only list them)
 #   TS_AUTHKEY                a Tailscale auth key: the Pod joins your tailnet (tailscale.sh), for brains and agents
-#   IMAGINATION_TAILSCALE=0   no Tailscale
+#   IMAGINATION_TAILSCALE=0   no Tailscale     IMAGINATION_BUILD_CACHE=0  don't keep the build on the volume (global volumes)
 set -u
 D=/workspace/imagination
 APP=/opt/imagination
@@ -142,12 +142,22 @@ if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "${INSTALLED_FILE:-$D/installe
       echo "  ✗ this Pod's NVIDIA driver is $DRV; the studio's PyTorch (CUDA 13) needs 580 or newer. Terminate the Pod and deploy again (another machine), or pick CUDA 13 in RunPod's filter."
     fi
     ok=1
-    if [ -x "$PREFIX/venv/bin/python" ] && [ "$(cat "$PREFIX/VERSION" 2>/dev/null)" != "$(cat "$APP/VERSION")" ]; then
-      bash "$APP/oneshot-setup-rtx-6000.sh" --upgrade --yes || ok=0
+    # a global volume: the build is on the Pod's own disk, so a new Pod unpacks the one saved on the volume (build_cache.sh)
+    cached=0
+    if [ "$IMAGINATION_VOLUME_OK" = 0 ] && [ ! -x "$PREFIX/venv/bin/python" ] && bash /opt/choppers/build_cache.sh restore "$WANT"; then
+      [ -x "$PREFIX/venv/bin/python" ] && [ "$(cat "$INSTALLED_FILE" 2>/dev/null)" = "$WANT" ] && cached=1
     fi
-    # shellcheck disable=SC2086
-    bash "$APP/oneshot-setup-rtx-6000.sh" --yes --no-render $FLAGS < /dev/null || ok=0
-    [ "$ok" = 1 ] && echo "$WANT" > "${INSTALLED_FILE:-$D/installed}" && echo "==> installed"
+    if [ "$cached" = 1 ]; then
+      echo "==> installed (from the saved build)"
+    else
+      if [ -x "$PREFIX/venv/bin/python" ] && [ "$(cat "$PREFIX/VERSION" 2>/dev/null)" != "$(cat "$APP/VERSION")" ]; then
+        bash "$APP/oneshot-setup-rtx-6000.sh" --upgrade --yes || ok=0
+      fi
+      # shellcheck disable=SC2086
+      bash "$APP/oneshot-setup-rtx-6000.sh" --yes --no-render $FLAGS < /dev/null || ok=0
+      [ "$ok" = 1 ] && echo "$WANT" > "${INSTALLED_FILE:-$D/installed}" && echo "==> installed"
+      if [ "$ok" = 1 ] && [ "$IMAGINATION_VOLUME_OK" = 0 ]; then bash /opt/choppers/build_cache.sh save "$WANT"; fi
+    fi
     [ -z "$CAP" ] || echo "$CAP" > "$D/gpu_arch"
   } 2>&1 | tee -a "$D/install.log"
   kill "$KEEP" "$STATUS" 2>/dev/null

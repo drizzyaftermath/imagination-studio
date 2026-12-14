@@ -96,6 +96,14 @@ gone on the next Pod. They're saved as one file, `/workspace/imagination/signins
 every minute), and unpacked at the next start. It holds sign-in tokens: keep the volume to yourself. Log:
 `/workspace/imagination/signins.log`.
 
+## Fast starts on a global volume (build_cache.sh)
+
+A global volume can't hold the studio's Python environment, so it's built on the Pod's own disk, 10 to 15 minutes on
+every new Pod. After a successful install the build is saved as one file, `/workspace/imagination/buildcache/build-*.tar`
+(a few GB up to about 20 GB; only the newest is kept), and a new Pod unpacks it instead of building. The first start
+after an update, a new GPU architecture or new install flags still builds in full and then saves it.
+`IMAGINATION_BUILD_CACHE=0` turns it off. The agents' sign-ins aren't in it (see above).
+
 ## Global volumes
 
 RunPod's global volumes refuse some file operations a Python environment needs (setting permissions or file times,
