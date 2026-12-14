@@ -125,8 +125,17 @@ def share(found: dict[str, list[Path]]) -> None:
             if f.stat().st_dev != dst.parent.stat().st_dev:
                 continue                          # another disk: a move would be a slow copy
             size = f.stat().st_size
-            os.rename(f, dst)                     # never replaces: dst was checked just above
-            f.symlink_to(dst)
+            # the link first, under a temporary name: on a volume that refuses links (RunPod global volumes) this
+            # fails before anything moved, so the studio keeps its file and doesn't download it again
+            tmp = f.with_name(f".{f.name}.share-link")
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(dst)
+            try:
+                os.rename(f, dst)                 # never replaces: dst was checked just above
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise
+            os.replace(tmp, f)
             found.setdefault(f.name, []).append(dst)
             moved += 1
             gb += size / 1e9
