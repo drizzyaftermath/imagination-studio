@@ -130,6 +130,9 @@ def share(found: dict[str, list[Path]]) -> None:
             tmp = f.with_name(f".{f.name}.share-link")
             tmp.unlink(missing_ok=True)
             tmp.symlink_to(dst)
+            if not tmp.is_symlink():          # some volumes "make" a link as an empty file: move nothing
+                tmp.unlink()
+                raise OSError("this volume can't hold links")
             try:
                 os.rename(f, dst)                 # never replaces: dst was checked just above
             except OSError:
@@ -185,6 +188,9 @@ def main(argv: list[str]) -> int:
             src = next((p for p in found[name] if p.parent.name == rel.parent.name), found[name][0])
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.symlink_to(src)
+            if not dst.is_symlink():              # an empty file, not a link: remove it so the studio downloads
+                dst.unlink()
+                continue
             linked += 1
             gb += src.stat().st_size / 1e9
             print(f"  {rel} -> {src}", flush=True)
@@ -213,6 +219,10 @@ def main(argv: list[str]) -> int:
         tmp = f.with_name(f.name + ".link")
         tmp.unlink(missing_ok=True)
         tmp.symlink_to(twin)
+        if not tmp.is_symlink():                 # an empty file, not a link: keep the real copy
+            tmp.unlink()
+            print(f"  can't link on this volume, kept: {f}", flush=True)
+            continue
         size = f.stat().st_size
         os.replace(tmp, f)                       # the link takes the file's place in one step
         freed += size
