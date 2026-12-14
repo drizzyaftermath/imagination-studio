@@ -44,6 +44,8 @@ WORKLOAD_STOP = "stopped by this machine's workload limits"  # spark_generate.py
 OUTCOMES = {"passed": "passed the check", "unchecked": "not checked", "kept": "kept as it was", "failed": "failed the check",
             "refused": "refused by the queue", "broken": "the render failed", "stopped": "stopped by the workload limits", "removed": "removed"}
 IN_CUT = ("passed", "unchecked", "kept")
+MOST_SHOTS = 12 * 12  # scenes x shots a scene, the form's own limits
+LYRICS = 6000  # characters of lyrics the brain is given
 TICK = 2.0  # seconds between looks at the queue
 LOG = 200  # lines of the run's log kept
 
@@ -500,6 +502,9 @@ def direct(body: dict, request: Request) -> dict:
                  "seconds": clamp(body.get("seconds"), 1, 15, 8), "retakes": clamp(body.get("retakes"), 0, 3, 1),
                  "quality": text(body.get("quality")) or (film.get("tf") or {}).get("quality") or "", "cut": body.get("cut") is not False,
                  "song": text(body.get("song")).strip()}
+        # a music video: the song is the film's only sound and its length sets how many shots there are (fit_song)
+        asked["musicVideo"] = bool(body.get("musicVideo")) and bool(asked["song"]) and asked["cut"]
+        asked["lyrics"] = text(body.get("lyrics")).strip()[:LYRICS] if asked["musicVideo"] else ""
         before = read_status(project) or {}
         run = {"project": project, "state": "writing", "asked": asked, "started": slate.now(), "finished": None, "error": "",
                "done": [], "log": before.get("log", [])[-40:], "current": {}, "counts": {}, "cut": None, "rev": before.get("rev", 0),
@@ -738,9 +743,63 @@ def check_shots(film: dict, seconds: int):
     return check
 
 
+def fit_song(run: dict) -> None:
+    """A music video's shots cover its song: the song is measured (beats.py, kept beside it) and the scenes and shots a
+    scene are set so that the shots, at the asked seconds each, last at least as long as the song. The rough cut drops
+    what runs past its end. A song that cannot be measured leaves the counts as asked, and says so."""
+
+    asked = run["asked"]
+    try:
+        import beats
+        import roughcut
+
+        song = roughcut.song_of(asked["song"])
+        found = beats.cached(beats.resolve(asked["song"]))
+    except Exception as error:  # noqa: BLE001 - said in the log; the film is still written at the counts asked
+        say(run, f"The song could not be measured ({str(getattr(error, 'detail', error))[:200]}): "
+                 f"{asked['scenes']} scenes of {asked['shotsPerScene']} shots, as asked")
+        return
+    seconds = float(found.get("duration") or 0)
+    if seconds <= 0:
+        say(run, "The song's length could not be read: the scenes and shots stay as asked")
+        return
+    total = min(MOST_SHOTS, -(-int(seconds * 1000) // (asked["seconds"] * 1000)))
+    per = asked["shotsPerScene"]
+    if -(-total // per) > 12:
+        per = min(12, -(-total // 12))
+    scenes = max(1, -(-total // per))
+    asked.update(scenes=scenes, shotsPerScene=per, songTitle=song.get("title") or "", songSeconds=round(seconds, 2), songBpm=found.get("bpm"))
+    short = " (the most the Director writes: the cut ends before the song does)" if scenes * per * asked["seconds"] < seconds else ""
+    say(run, f"The song \"{asked['songTitle']}\" is {clock(seconds)}"
+             + (f" at {round(float(found['bpm']))} BPM" if found.get("bpm") else "")
+             + f": {scenes} scenes of {per} shots, {asked['seconds']} s each, cover it{short}")
+    save(run)
+
+
+def clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def song_brief(asked: dict) -> str:
+    """What a music video's brain is told about its song: its title and length, and the lyrics when given."""
+
+    if not asked.get("musicVideo"):
+        return ""
+    title = asked.get("songTitle") or "the artist's song"
+    out = [f"\nMUSIC VIDEO: this film is a music video for \"{title}\""
+           + (f" ({clock(asked['songSeconds'])})" if asked.get("songSeconds") else "")
+           + ". The song is its only sound: no dialogue, the story is told in pictures, movement and light, and it follows the song from its first line to its last."]
+    if asked.get("lyrics"):
+        out.append("LYRICS (the scenes follow them in order; show what they mean, never write them on screen):\n" + asked["lyrics"])
+    return "\n".join(out)
+
+
 def write_stage(run: dict, stop: threading.Event) -> None:
     project, asked = run["project"], run["asked"]
     film = film_of(project)
+    if asked.get("musicVideo") and not film.get("scenes") and "songSeconds" not in asked:
+        fit_song(run)
+    brief = song_brief(asked)
     need_cast, need_places = not film.get("characters"), not film.get("locations")
     if need_cast or need_places:
         say(run, "Writing the cast and the places")
@@ -768,7 +827,7 @@ Each field a compact phrase list like a casting or location sheet, not sentences
         say(run, f"Cast {len(film.get('characters') or [])} and found {len(film.get('locations') or [])} place{'s' if len(film.get('locations') or []) != 1 else ''}")
     if not film.get("scenes"):
         say(run, f"Writing {asked['scenes']} scenes")
-        data = brain(film, "scenes", f"""{context(film)}
+        data = brain(film, "scenes", f"""{context(film)}{brief}
 
 Break this film into exactly {asked['scenes']} scenes, in order, a story with a beginning, a middle and an end. Each is {asked['shotsPerScene']} shots of {asked['seconds']} s.
 Return JSON: {{"scenes":[{{"name":"<short scene name>","synopsis":"<what happens, in one or two sentences>"}}]}}""", check_scenes)
@@ -780,11 +839,13 @@ Return JSON: {{"scenes":[{{"name":"<short scene name>","synopsis":"<what happens
             continue
         wait(stop, 0)
         say(run, f"Writing the shots of \"{scene['name']}\"")
-        data = brain(film, "shots", f"""{context(film, scene)}
+        spoken = SILENT if asked.get("musicVideo") else (f"Spoken lines: short and speakable, at most {asked['seconds'] * 3} words a shot in all, "
+                                                         "each with its speaker's name from the bible; a shot without lines is silent.")
+        data = brain(film, "shots", f"""{context(film, scene)}{brief}
 
 Write exactly {asked['shotsPerScene']} shots for this scene, in order, each {asked['seconds']} seconds: one or two actions a shot. Vary size, angle and movement like a seasoned director. A new size or angle is a cut to a new shot. "continues": true only for a shot that carries the shot before on in the same size and angle, starting where it ends; a new angle is false.
 {PROMPT_FORMAT}
-Spoken lines: short and speakable, at most {asked['seconds'] * 3} words a shot in all, each with its speaker's name from the bible; a shot without lines is silent.
+{spoken}
 "cast" names every character seen in the shot and "location" the place, by their names in the bible: a character in the prompt is in "cast", and what anyone says is in "lines", never only in the prompt.
 Return JSON: {{"shots":[{{"name":"<short>","intent":"<one line for the crew: what the shot is for>","prompt":"<sectioned prompt>","size","angle","movement","lens","continues":false,"cast":["<names>"],"location":"<name>","lines":[{{"speaker":"<name>","text":"<the exact words>"}}],"soundscape":"<ambience and physical sound>"}}]}}
 Spec vocabulary: {SIZES_WORDS}.""", check_shots(film, asked["seconds"]))
@@ -795,11 +856,16 @@ Spec vocabulary: {SIZES_WORDS}.""", check_shots(film, asked["seconds"]))
                           "intent": text(s.get("intent")), "prompt": text(s.get("prompt")),
                           "spec": {"durationSec": asked["seconds"], **{k: s.get(k) or None for k in ("size", "angle", "movement", "lens")}},
                           "cast": [str(x) for x in s.get("cast") or []], "location": s.get("location") or "",
-                          "lines": [l for l in s.get("lines") or [] if isinstance(l, dict)], "soundscape": text(s.get("soundscape")),
+                          "lines": [] if asked.get("musicVideo") else [l for l in s.get("lines") or [] if isinstance(l, dict)],
+                          "soundscape": text(s.get("soundscape")),
                           "opensOn": opening(s, shots[n - 1] if n else None)})
         film = change(project, put)
         say(run, f"Wrote {len(film['scenes'][index].get('shots') or [])} shots of \"{scene['name']}\"")
     run["counts"]["scenes"] = len(film.get("scenes") or [])
+
+
+SILENT = ("No spoken lines: this is a music video and the song is the only sound, so \"lines\" is [] in every shot. "
+          "Mouths stay closed; the feeling of the song is in action, faces, movement and light.")
 
 
 def opening(shot: dict, before: dict | None) -> str:
@@ -1271,7 +1337,8 @@ def cut_stage(run: dict, stop: threading.Event) -> None:
         say(run, f"Cutting {len(clips)} shots on the song's bars")
         try:
             made = rough_make({"clips": [c["path"] for c in clips], "song": song, "cut": "natural", "foley": False, "order": "given",
-                               "title": title, "width": int(width), "height": int(height)})
+                               "title": title, "width": int(width), "height": int(height),
+                               **({"music_video": True} if run["asked"].get("musicVideo") else {})})
         except LookupError as error:
             say(run, f"{error}: cutting in the Editor instead")
         except HTTPException as error:

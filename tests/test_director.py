@@ -356,6 +356,9 @@ def test_the_panel_in_the_first_ad_tab():
                c: { name: "Night Ferry", settled: true, outcome: "failed", why: "the face changes" } }, log: [] };
     out.left = text(directorPanel(SL.p));
     DR.st[SL.p.id] = { state: "none" }; out.form = text(directorPanel(SL.p));
+    drAsk(SL.p).song = "song-1"; out.song = text(directorPanel(SL.p));
+    drAsk(SL.p).musicVideo = true; SL.p.tf = { ...(SL.p.tf || {}), songUpload: { path: "uploads/ab12.mp3", name: "walk away.mp3" } };
+    out.mv = text(directorPanel(SL.p)); drAsk(SL.p).song = ""; drAsk(SL.p).musicVideo = false;
     out.sheet = slSheetPicture({ name: "Wren", age: "40", clothing: "a long wool overcoat and a felt hat" });
     out.plain = slSheetPicture({ name: "Ada", clothing: "a grey sweater" });
     out.blank = slSheetPicture(BLANK);
@@ -381,6 +384,10 @@ def test_the_panel_in_the_first_ad_tab():
     assert "Left out of the cut · 2" in out["left"] and "Pier Fall: refused by the queue: no clip was made (needs about 77 GB)" in out["left"]
     assert "Night Ferry: failed the check: its take is in the Library" in out["left"] and "Wide:" not in out["left"]
     assert "No retake" in out["form"] and "Keep it" not in out["form"]
+    # a song of your own and the music video option: offered only once a song is chosen
+    assert "Upload a song" in out["form"] and "Music video" not in out["form"]
+    assert "Music video" in out["song"] and "Lyrics" not in out["song"]
+    assert "Lyrics" in out["mv"] and "no lip-sync" in out["mv"] and "Your song: walk away.mp3" in out["mv"]
     # the page's portrait prompt frames a costume as the Director's does
     assert "knees up" in out["sheet"] and "no props" not in out["sheet"] and "no props" in out["plain"]
     assert out["blank"] == director.sheet_picture(BLANK_SHEET)  # the page's portrait and the Director's say the same
@@ -421,6 +428,51 @@ def test_with_a_song_the_cut_is_the_rough_cut_on_the_beat(studio, monkeypatch):
     client.post("/api/slate/direct", json={"project": third, "scenes": 1, "shotsPerScene": 1, "seconds": 5, "song": "song-1"})
     run = until(third)
     assert run["state"] == "done" and run["cut"]["files"]["fcpxml"].endswith(".fcpxml") and any("no steady beat" in l["text"] for l in run["log"])
+
+
+def test_a_music_video_covers_its_song_writes_no_dialogue_and_is_cut_to_the_song_alone(studio, monkeypatch):
+    import beats
+
+    queue, brain = Queue(), Brain()
+    studio(queue, brain)
+    asked = []
+    monkeypatch.setattr(director, "rough_make", lambda body: asked.append(body) or {"project": "p1", "job": "e1"})
+    monkeypatch.setattr(director, "rough_status", lambda pid: {"project": pid, "stage": "done", "job": "e1", "video": "exports/e1.mp4", "files": {}})
+    measured = []
+    monkeypatch.setattr(beats, "cached", lambda path: measured.append(Path(path).name) or {"duration": 40.0, "bpm": 100.0, "beats": [0.6 * i for i in range(60)]})
+    (HOME / "uploads").mkdir(parents=True, exist_ok=True)
+    (HOME / "uploads" / "my-song.mp3").write_bytes(b"x")
+    project = new_film()
+    started = client.post("/api/slate/direct", json={"project": project, "scenes": 1, "shotsPerScene": 3, "seconds": 5, "song": "uploads/my-song.mp3",
+                                                      "musicVideo": True, "lyrics": "Walking out the door at dawn"})
+    assert started.status_code == 200 and started.json()["asked"]["musicVideo"] is True
+    run = until(project)
+    assert run["state"] == "done", run
+    # 40 s of song at 5 s a shot is 8 shots: 3 scenes of 3 cover it, whatever was asked
+    assert measured == ["my-song.mp3"] and run["asked"]["scenes"] == 3 and run["asked"]["shotsPerScene"] == 3 and run["asked"]["songSeconds"] == 40.0
+    assert any("0:40 at 100 BPM: 3 scenes of 3 shots" in l["text"] for l in run["log"])
+    written = [q for q in brain.asked if "Break this film into" in q or "Write exactly" in q]
+    assert written and all('MUSIC VIDEO: this film is a music video for "my-song" (0:40)' in q and "Walking out the door at dawn" in q for q in written)
+    assert all("No spoken lines" in q and "Spoken lines: short" not in q for q in written if "Write exactly" in q)
+    film = slate.get_project(project)
+    assert all(not (shot.get("tf") or {}).get("lines") for scene in film["scenes"] for shot in scene["shots"])  # the brain's line is dropped
+    assert len(asked) == 1 and asked[0]["music_video"] is True and asked[0]["song"] == "uploads/my-song.mp3"
+
+    # without the option a song is cut under the film as before: lines kept, counts as asked, no music_video
+    asked.clear()
+    plain = new_film()
+    client.post("/api/slate/direct", json={"project": plain, "scenes": 1, "shotsPerScene": 2, "seconds": 5, "song": "uploads/my-song.mp3"})
+    run = until(plain)
+    assert run["state"] == "done" and run["asked"]["musicVideo"] is False and run["asked"]["scenes"] == 1
+    assert "music_video" not in asked[0]
+    assert any((shot.get("tf") or {}).get("lines") for scene in slate.get_project(plain)["scenes"] for shot in scene["shots"])
+
+    # a song that cannot be measured keeps the counts asked and says so
+    monkeypatch.setattr(beats, "cached", lambda path: (_ for _ in ()).throw(RuntimeError("no sound in it")))
+    third = new_film()
+    client.post("/api/slate/direct", json={"project": third, "scenes": 1, "shotsPerScene": 2, "seconds": 5, "song": "uploads/my-song.mp3", "musicVideo": True})
+    run = until(third)
+    assert run["state"] == "done" and run["asked"]["scenes"] == 1 and any("could not be measured (no sound in it)" in l["text"] for l in run["log"])
 
 
 class Picky(Queue):

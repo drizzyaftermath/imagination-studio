@@ -7,7 +7,14 @@ const DR = { st: {}, ask: {}, poll: null, songs: null, busy: false };
 const DR_STAGES = [["writing", "Writing"], ["casting", "Casting"], ["rendering", "Rendering"], ["checking", "Checking"], ["cutting", "Cutting"]];
 const DR_ORDER = ["writing", "casting", "rendering", "checking", "retaking", "cutting", "done"];
 const drAsk = film => DR.ask[film.id] || (DR.ask[film.id] = { logline: film.logline || "", scenes: 3, shotsPerScene: 3, seconds: Number((film.defaults || {}).durationSec) || 8,
-  quality: (film.tf || {}).quality || Object.keys(S.qualities || {})[0] || "", retakes: 1, cut: true, song: "" });
+  quality: (film.tf || {}).quality || Object.keys(S.qualities || {})[0] || "", retakes: 1, cut: true, song: "", musicVideo: false, lyrics: "" });
+// a song of your own for a music video: uploaded once, kept on the film (tf.songUpload) so the menu offers it again
+const drUploaded = film => { const u = (film.tf || {}).songUpload; return u && u.path ? u : null; };
+async function drUpload(film, input) { const f = input.files && input.files[0]; if (!f) return; const data = new FormData(); data.append("file", f);
+  try { const r = await (await fetch("/api/upload", { method: "POST", body: data })).json(); if (!r.path) throw new Error(r.detail || r.error || "upload failed");
+    (film.tf || (film.tf = {})).songUpload = { path: r.path, name: f.name }; const a = drAsk(film); a.song = r.path; a.musicVideo = true; a.cut = true;
+    clearTimeout(slTimer); await slPut(film); toast("Uploaded " + f.name); } catch (e) { toast(e.message); }
+  render(); }
 async function drLoad(id) { let s = null; try { s = await api("/api/slate/direct/" + id); } catch { return; }
   const was = DR.st[id]; DR.st[id] = s;
   if (was && (s.running || was.running) && s.filmUpdatedAt !== was.filmUpdatedAt && SL.p && SL.p.id === id) { try { clearTimeout(slTimer); SL.p = await api("/api/slate/projects/" + id); SL.plan = {}; } catch {} }
@@ -64,5 +71,12 @@ function directorPanel(film) { if (!(film.id in DR.st)) { DR.st[film.id] = null;
         el("div", { class: "fit", style: "width:230px" }, el("label", {}, "Quality"), select(a, "quality", S.qualities || {})),
         el("div", { class: "fit" }, el("label", {}, "A take that fails the check"), el("div", { class: "seg-ctl" }, [[0, "No retake"], [1, "One retake"], [2, "Two retakes"]].map(([n, label]) => el("button", { type: "button", class: a.retakes === n ? "on" : "", onclick: () => { a.retakes = n; render(); } }, label))))),
       el("div", { class: "row", style: "align-items:flex-end" }, el("div", { class: "fit" }, el("button", { type: "button", class: "toggle" + (a.cut ? " on" : ""), "aria-pressed": a.cut ? "true" : "false", onclick: () => { a.cut = !a.cut; render(); } }, el("span", { class: "dotl" + (a.cut ? "" : " o") }), "Cut it when done")),
-        a.cut ? el("div", { style: "max-width:320px" }, el("label", {}, "Song under the cut"), select(a, "song", { "": "No song", ...Object.fromEntries((DR.songs || []).map(t => [t.id, t.title || t.id])) })) : null, el("span")),
+        a.cut ? el("div", { style: "max-width:320px" }, el("label", {}, "Song under the cut"), select(a, "song", { "": "No song", ...Object.fromEntries((DR.songs || []).map(t => [t.id, t.title || t.id])),
+          ...(drUploaded(film) ? { [drUploaded(film).path]: "Your song: " + drUploaded(film).name } : {}) })) : null,
+        a.cut ? (() => { const up = el("input", { type: "file", accept: ".mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*", class: "hide", onchange: () => drUpload(film, up) });
+          return el("div", { class: "fit" }, up, el("button", { type: "button", class: "small", title: "A song of your own (mp3, wav, m4a, flac, ogg): the full mix", onclick: () => up.click() }, "Upload a song")); })() : null, el("span")),
+      a.cut && a.song ? el("div", { class: "row", style: "align-items:flex-end;margin-top:8px" }, el("div", { class: "fit" }, el("button", { type: "button", class: "toggle" + (a.musicVideo ? " on" : ""), "aria-pressed": a.musicVideo ? "true" : "false",
+          onclick: () => { a.musicVideo = !a.musicVideo; render(); } }, el("span", { class: "dotl" + (a.musicVideo ? "" : " o") }), "Music video")), el("span")) : null,
+      a.cut && a.song && a.musicVideo ? [el("div", { class: "note" }, "A music video: the Director measures the song and writes as many shots as cover it (Seconds a shot sets how many), writes no dialogue, and your song is the only sound of the cut, at its own level. The characters do not sing along: there is no lip-sync."),
+        field("Lyrics (optional: the scenes follow them)", bind(a, "lyrics", el("textarea", { rows: 4, placeholder: "Paste the lyrics, verse by verse" })))] : null,
       el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "primary fit", disabled: DR.busy || !!SL.busy, onclick: () => drStart(film) }, s && ["stopped", "failed"].includes(s.state) ? "Direct it again" : "Direct it"), el("span"))]); }

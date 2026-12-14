@@ -17,7 +17,7 @@
 #   IMAGINATION_SETUP_FLAGS   install flags (docs/installation.md#install-flags), e.g. "--music --voice"; default: the core
 #   HF_TOKEN                  for the gated models (FLUX3-K, Stable Audio Open)
 #   CHOPPERS_GUARD=0          no auto-stop     CHOPPERS_TERMINAL=0   no web terminal
-#   IMAGINATION_LINK_MODELS=0 don't link shared models     IMAGINATION_DEDUPE=1  replace duplicates with links
+#   IMAGINATION_LINK_MODELS=0 don't link shared models     IMAGINATION_DEDUPE=0  keep duplicates (only list them)
 #   TS_AUTHKEY                a Tailscale auth key: the Pod joins your tailnet (tailscale.sh), for brains and agents
 #   IMAGINATION_TAILSCALE=0   no Tailscale
 set -u

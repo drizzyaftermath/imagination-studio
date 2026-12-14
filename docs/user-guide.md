@@ -723,6 +723,15 @@ of the app picks a run up where it was. For scripts and agents: `POST /api/slate
 film's brain (Bible tab); cast stills need the Ref2VA model (`--ref2va`); the turnarounds need Turnaround in the LoRA hub and the check needs ffmpeg, and without them
 the run carries on without the turnaround, or with the take counted as not checked.
 
+**A music video of your own song.** Beside *Song under the cut*, *Upload a song* takes a song file of your own (mp3,
+wav, m4a, aac, flac or ogg: the full mix); it is kept on the film and offered in the menu again. With a song chosen,
+*Music video* changes three things and nothing else: the Director measures the song (its length and tempo, beats.py)
+and sets the scenes and shots a scene so that the shots, at *Seconds a shot* each, cover the whole song (at most 12 x
+12); the brain is told it writes a music video for that song, with the lyrics you paste (optional) to follow in order,
+and the shots have no spoken lines; and the rough cut lays the song alone under the cut at its own level (0 dB, still
+limited to -1 dBFS), the clips' own sound left out. The characters do not sing: there is no lip-sync. For scripts:
+`"musicVideo": true, "lyrics": "..."` on `POST /api/slate/direct`, and `"music_video": true` on `POST /api/roughcut`.
+
 Not ported from Slate: sequence chunks, alt takes, punch-ups, the tone dial, pickups on a selected span, reference
 and audio analysis, the stills library, compiles for other generators, and its MCP server. The app has no sign-in of
 its own: anyone who can open it can use the brain, so keep it on a network you trust.

@@ -17,12 +17,12 @@ file already there with that name stays, and the studio's copy is listed as a du
 the studio runs (and right after its installer). IMAGINATION_SHARE_MODELS=0 turns it off.
 
 Duplicates: a file the studio downloaded itself that is also in a shared folder (same name and size, like the
-Choppers image's dedupe_models.sh) wastes space. Each start lists them in /workspace/imagination/duplicates.txt and
-deletes nothing. To free the space, replace each with a link to the shared copy: run
-`python3 /opt/choppers/link_models.py --dedupe` in the Pod's terminal, or set IMAGINATION_DEDUPE=1 on the Pod.
+Choppers image's dedupe_models.sh) wastes space. Each start replaces it with a link to the shared copy, after checking
+that this volume really holds links (where it doesn't, nothing is replaced and they're only listed in
+/workspace/imagination/duplicates.txt). IMAGINATION_DEDUPE=0 on the Pod only lists them.
 
-  link_models.py            link, and list duplicates (the Pod runs this at start)
-  link_models.py --dedupe   link, and replace the listed duplicates with links
+  link_models.py            link, share, and replace duplicates with links (the Pod runs this at start)
+  link_models.py --dedupe   the same, also when IMAGINATION_DEDUPE=0
 
   IMAGINATION_SHARED_MODELS  folders to look in, separated by ":"
                              (default /workspace/models:/workspace/ComfyUI/models:/workspace/freefield/models)
@@ -165,11 +165,33 @@ def drop_empty() -> None:
             print(f"  couldn't remove the empty file {f}: {e}", flush=True)
 
 
+def links_work(where: Path) -> bool:
+    """True if a link made here is a real link that leads to its file (some volumes refuse links or turn them into
+    empty files)."""
+    probe = where / f".link-probe-{os.getpid()}"
+    target = probe.with_name(probe.name + ".file")
+    try:
+        where.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"ok")
+        probe.symlink_to(target)
+        return probe.is_symlink() and probe.read_bytes() == b"ok"
+    except OSError:
+        return False
+    finally:
+        for f in (probe, target):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
 def main(argv: list[str]) -> int:
     drop_empty()                                  # also where links are off: that's where the empty files are
     if os.environ.get("IMAGINATION_LINK_MODELS", "1") == "0":
         return 0
-    apply = "--dedupe" in argv or os.environ.get("IMAGINATION_DEDUPE") == "1"
+    # on by default: a copy that's also in the shared folder becomes a link, but only where this volume really
+    # holds links (IMAGINATION_DEDUPE=0 only lists them in duplicates.txt)
+    apply = ("--dedupe" in argv or os.environ.get("IMAGINATION_DEDUPE", "1") != "0") and links_work(DATA)
     want = wanted()
     if not want:
         return 0
