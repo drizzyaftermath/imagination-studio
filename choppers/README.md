@@ -88,6 +88,14 @@ RunPod's public link they are refused. The image runs Tailscale in userspace-net
 - The node's state is kept in `/workspace/imagination/tailscale`; on a global volume it's on the Pod's own disk, so
   each new Pod signs in again (automatic with `TS_AUTHKEY`; an ephemeral key removes the old Pod from the tailnet).
 
+## Agents' sign-ins (keep_signins.sh)
+
+On a volume that refuses file permissions (a global volume) HOME is on the Pod's own disk, so the brains' and agents'
+tools installed from the studio's Settings › Connections (Claude Code, Codex, Copilot CLI) and their sign-ins would be
+gone on the next Pod. They're saved as one file, `/workspace/imagination/signins.tgz`, whenever they change (checked
+every minute), and unpacked at the next start. It holds sign-in tokens: keep the volume to yourself. Log:
+`/workspace/imagination/signins.log`.
+
 ## Global volumes
 
 RunPod's global volumes refuse some file operations a Python environment needs (setting permissions or file times,

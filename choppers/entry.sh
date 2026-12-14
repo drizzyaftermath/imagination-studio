@@ -74,6 +74,13 @@ pass="${IMAGINATION_PASSCODE:-}"
 (umask 077; printf '%s\n' "$pass" > "$KEY"; printf '%s\n' "$pass" > "$D/passcode")
 chmod 600 "$KEY" "$D/passcode"
 
+# ---- the agents' tools and sign-ins (Claude Code, Codex, ...): where HOME is on the Pod's own disk they're kept as one
+#      file on the volume (keep_signins.sh), so a new Pod doesn't install them and sign in again ---------------------------
+if [ "$IMAGINATION_VOLUME_OK" = 0 ]; then
+  bash /opt/choppers/keep_signins.sh restore 2>&1 | tee -a "$D/signins.log"
+  bash /opt/choppers/keep_signins.sh watch >> "$D/signins.log" 2>&1 &
+fi
+
 # ---- Pod guard: stops the Pod when idle (the Choppers app's Auto-stop settings on the volume) ----------------------
 if [ "${CHOPPERS_GUARD:-1}" != "0" ]; then
   CHOPPERS_GUARD_FOR=imagination COMFY_URL="http://127.0.0.1:${SPARK_COMFY_PORT:-8190}" \
