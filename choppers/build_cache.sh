@@ -17,8 +17,9 @@ DIR="$D/buildcache"
 [ -n "${2:-}" ] || { echo "usage: $0 restore|save KEY" >&2; exit 2; }
 FILE="$DIR/build-$(printf '%s' "$2" | md5sum | cut -c1-16).tar"
 parent="$(dirname "$ROOT")"; name="$(basename "$ROOT")"
-EXCL=(--exclude="$name/home/.claude" --exclude="$name/home/.claude.json" --exclude="$name/home/.claude.json.backup"
-      --exclude="$name/home/.codex" --exclude="$name/home/.copilot" --exclude="$name/tailscale")
+hd="$name/$(basename "${HOME:-/root/imagination/home}")"   # the Pod's HOME inside the build folder
+EXCL=(--exclude="$hd/.claude" --exclude="$hd/.claude.json" --exclude="$hd/.claude.json.backup"
+      --exclude="$hd/.codex" --exclude="$hd/.copilot" --exclude="$name/tailscale")
 
 case "${1:-}" in
   restore)
@@ -39,7 +40,7 @@ case "${1:-}" in
       echo "  ! not enough room on the volume to keep the build (needs about ${need} GB, ${free} GB free): not saved"; exit 1
     fi
     echo "==> saving the build on the volume (about ${need} GB) so the next Pod starts faster"
-    if tar -cf "$FILE.tmp" -C "$parent" "${EXCL[@]}" "$name/opt" "$name/home" "$name/installed" && mv -f "$FILE.tmp" "$FILE"; then
+    if tar -cf "$FILE.tmp" -C "$parent" "${EXCL[@]}" "$name/opt" "$hd" "$name/installed" && mv -f "$FILE.tmp" "$FILE"; then
       find "$DIR" -name 'build-*.tar' ! -name "$(basename "$FILE")" -delete 2>/dev/null
       echo "  ✓ build saved: $FILE"
     else
